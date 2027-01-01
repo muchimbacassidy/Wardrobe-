@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#2546a8">
+<title>My wardrobe list</title>
+<style>
+*{box-sizing:border-box}body{margin:0}[hidden]{display:none!important}:root{color-scheme:light}
+/* Layout: one column; two tabs; add form, then rows */
+:root{--bg:#f3f5f8;--card:#fff;--fg:#17202e;--mute:#5b6678;--line:#d5dbe5;--accent:#2546a8;--on:#fff;--hi:#b3261e;--med:#8a5a00;--lo:#3d6b52}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111620;--card:#1a212e;--fg:#e8ecf3;--mute:#9aa5b8;--line:#2e384a;--accent:#8ea8ff;--on:#0d1220;--hi:#ff8a80;--med:#e8b14c;--lo:#8fcaa6;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#111620;--card:#1a212e;--fg:#e8ecf3;--mute:#9aa5b8;--line:#2e384a;--accent:#8ea8ff;--on:#0d1220;--hi:#ff8a80;--med:#e8b14c;--lo:#8fcaa6;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:20px}
+main{max-width:560px;margin:auto;display:flex;flex-direction:column;gap:12px}
+h1{margin:0;font-size:1.5rem}h2{margin:8px 0 0;font-size:.95rem}
+input,select,button{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:9px 10px;min-width:0}
+button{cursor:pointer}button.main,button[aria-selected="true"]{background:var(--accent);color:var(--on);border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+form{display:grid;grid-template-columns:1fr 1fr;gap:8px}form .wide{grid-column:1/-1}
+ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+li{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.name{font-weight:600;overflow-wrap:anywhere}.meta{color:var(--mute);font-size:.85rem}
+.acts{display:flex;flex-wrap:wrap;gap:6px}.acts>*{padding:5px 9px;font-size:.85rem}
+.High{color:var(--hi)}.Medium{color:var(--med)}.Low{color:var(--lo)}
+#msg{color:var(--hi);margin:0}.empty{color:var(--mute)}
+li img{width:100%;height:180px;object-fit:contain;border-radius:6px}#prev{max-height:160px;justify-self:center}button:disabled{opacity:.5}
+</style>
+</head>
+<body>
+<main>
+<h1>My wardrobe list</h1>
+<div class="tabs" role="tablist"><button id="tc" role="tab">Closet</button><button id="ts" role="tab">Shopping list</button></div>
+<p id="status" class="meta" role="status">Opening your items…</p>
+<form id="f">
+<label class="wide meta" id="pl">Photo (optional)<br><input id="photo" type="file" accept="image/*"></label>
+<img class="wide" id="prev" alt="Selected photo" hidden>
+<p class="wide meta" id="det" role="status" hidden></p>
+<input class="wide" id="name" placeholder="Item, e.g. white shirt" aria-label="Item name" maxlength="60" required>
+<select id="cat" aria-label="Category"><option>Tops</option><option>Bottoms</option><option>Shoes</option><option>Outerwear</option><option>Sportswear</option><option>Underwear and socks</option><option>Formal</option><option>Accessories</option></select>
+<input id="qty" type="number" min="1" value="1" aria-label="Quantity" inputmode="numeric">
+<select id="cond" aria-label="Condition"><option>Good</option><option>Worn</option><option>Needs replacing</option></select>
+<select id="pri" aria-label="Priority"><option>High</option><option selected>Medium</option><option>Low</option></select>
+<input id="price" type="number" min="0" step="any" placeholder="Price (K)" aria-label="Estimated price in kwacha" inputmode="decimal">
+<button class="main wide" id="add" disabled>Add</button>
+<button type="button" class="wide" id="cancel" hidden>Cancel editing</button>
+</form>
+<p id="msg" role="alert"></p>
+<div id="list"></div>
+<h2>Backup</h2>
+<p class="meta">Everything lives only on this phone. Save a backup now and then.</p>
+<div class="tabs"><button type="button" id="exp">Save backup</button><button type="button" id="imp">Restore backup</button></div>
+<input type="file" id="file" accept=".json,application/json" hidden>
+</main>
+<script>
+(async()=>{
+const $=i=>document.getElementById(i);
+let tab="c",rows=[],db=null,armed="",blob=null,pick=0,busy=false,editing="";
+const el=(t,text,c)=>{const e=document.createElement(t);if(text!=null)e.textContent=text;if(c)e.className=c;return e};
+const highCount=()=>rows.filter(r=>r.kind==="shop"&&r.pri==="High").length;
+const say=t=>$("msg").textContent=t;
+const tx=(mode,fn)=>new Promise((ok,no)=>{const t=db.transaction("items",mode),q=fn(t.objectStore("items"));t.oncomplete=()=>ok(q&&q.result);t.onerror=t.onabort=()=>no(t.error)});
+async function load(){rows=await tx("readonly",o=>o.getAll());draw()}
+async function run(fn){try{await tx("readwrite",fn);await load();return true}catch(e){say("That didn't save. Your phone may be out of storage.");return false}}
+const save=(id,d)=>run(o=>o.put({...d,id}));
+const del=id=>run(o=>o.delete(id));
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const full="High is full (5). Lower one of them first.";
+function btn(label,fn,c){const b=el("button",label,c);b.type="button";b.onclick=()=>{say("");fn()};return b}
+function row(r){
+ const li=el("li"),top=el("div"),acts=el("div",null,"acts");
+ if(r.img){const i=el("img");i.src=r.img;i.alt=r.name;i.loading="lazy";top.append(i)}
+ top.append(el("div",r.name,"name"));
+ const bits=r.kind==="own"?[r.cat,"× "+r.qty,r.cond]:[r.cat,"× "+r.qty,r.price?"K"+(r.price*r.qty).toLocaleString():"no price"];
+ top.append(el("div",bits.join(" · "),"meta"));
+ const {id,...d}=r;
+ if(r.kind==="own"){
+  const s=el("select");s.setAttribute("aria-label","Condition of "+r.name);
+  ["Good","Worn","Needs replacing"].forEach(v=>s.append(el("option",v)));s.value=r.cond;
+  s.onchange=()=>save(id,{...d,cond:s.value});
+  acts.append(s,btn("Add to shopping list",async()=>{
+   if(rows.some(x=>x.kind==="shop"&&x.name===r.name&&x.cat===r.cat))return say("That's already on your list.");
+   if(await save(newId(),{kind:"shop",name:r.name,cat:r.cat,qty:1,pri:"Medium",price:0,img:r.img||""}))say("Added at Medium priority.")}));
+ }else{
+  const s=el("select",null,r.pri);s.setAttribute("aria-label","Priority of "+r.name);
+  ["High","Medium","Low"].forEach(v=>s.append(el("option",v)));s.value=r.pri;
+  s.onchange=()=>{if(s.value==="High"&&highCount()>=5){s.value=r.pri;return say(full)}save(id,{...d,pri:s.value})};
+  acts.append(s,btn("Bought",()=>save(id,{kind:"own",name:r.name,cat:r.cat,qty:r.qty,cond:"Good",img:r.img||""})));
+ }
+ acts.append(btn("Edit",()=>{if(busy)return;clearPhoto();editing=id;$("name").value=r.name;$("cat").value=r.cat;$("qty").value=r.qty;
+  if(r.kind==="own")$("cond").value=r.cond;else{$("pri").value=r.pri;$("price").value=r.price||""}
+  if(r.img){$("prev").src=r.img;$("prev").hidden=false}
+  mode();$("f").scrollIntoView();$("name").focus()}));
+ acts.append(btn(armed===id?"Tap again to delete":"Delete",()=>{if(armed===id){armed="";del(id)}else{armed=id;draw()}}));
+ li.append(top,acts);return li}
+function draw(){
+ const shop=tab==="s";
+ $("tc").setAttribute("aria-selected",!shop);$("ts").setAttribute("aria-selected",shop);
+ $("cond").hidden=shop;$("pri").hidden=$("price").hidden=!shop;
+ const out=$("list");out.replaceChildren();
+ const mine=rows.filter(r=>r.kind===(shop?"shop":"own"));
+ if(!mine.length){out.append(el("p",shop?"Nothing to buy yet. Add an item above, or send one over from your closet.":"Your closet is empty. Add your first item above.","empty"));return}
+ const group=(title,items)=>{if(!items.length)return;const u=el("ul");items.sort((a,b)=>a.name.localeCompare(b.name)).forEach(r=>u.append(row(r)));out.append(el("h2",title),u)};
+ if(shop){
+  const total=mine.reduce((t,r)=>t+(r.price||0)*r.qty,0);
+  out.append(el("p","Estimated total K"+total.toLocaleString()+" · High "+highCount()+" of 5","meta"));
+  ["High","Medium","Low"].forEach(p=>group(p+" priority",mine.filter(r=>r.pri===p)));
+ }else{[...$("cat").options].forEach(o=>group(o.value,mine.filter(r=>r.cat===o.value)))}
+}
+$("tc").onclick=()=>{if(busy)return;if(editing)reset();tab="c";say("");draw()};$("ts").onclick=()=>{if(busy)return;if(editing)reset();tab="s";say("");draw()};
+const mode=()=>{$("add").textContent=editing?"Save changes":"Add";$("cancel").hidden=!editing};
+function reset(){editing="";$("name").value="";$("qty").value=1;$("price").value="";$("cond").value="Good";$("pri").value="Medium";clearPhoto();mode()}
+$("cancel").onclick=()=>{say("");reset()};
+const note=t=>{$("det").textContent=t;$("det").hidden=!t};
+function clearPhoto(){pick++;blob=null;$("photo").value="";$("prev").hidden=true;note("")}
+async function shrink(file){
+ const bmp=await createImageBitmap(file),k=Math.min(1,1000/Math.max(bmp.width,bmp.height));
+ const c=document.createElement("canvas");c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
+ const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(bmp,0,0,c.width,c.height);
+ return c.toDataURL("image/jpeg",.8)}
+$("photo").onchange=async()=>{
+ const file=$("photo").files[0];if(!file)return clearPhoto();
+ const mine=++pick;blob=null;say("");
+ let small;try{small=await shrink(file)}catch(e){clearPhoto();return say("Couldn't read that picture. Try a JPEG or PNG.")}
+ if(mine!==pick)return;
+ blob=small;$("prev").src=small;$("prev").hidden=false;
+};
+$("f").onsubmit=async e=>{e.preventDefault();say("");
+ const name=$("name").value.trim();if(!name||!db||busy)return;
+ const qty=Math.max(1,parseInt($("qty").value)||1);
+ if(tab==="s"&&$("pri").value==="High"&&rows.filter(r=>r.kind==="shop"&&r.pri==="High"&&r.id!==editing).length>=5)return say(full);
+ const d=tab==="c"?{kind:"own",name,cat:$("cat").value,qty,cond:$("cond").value}:{kind:"shop",name,cat:$("cat").value,qty,pri:$("pri").value,price:Math.max(0,parseFloat($("price").value)||0)};
+ const old=rows.find(r=>r.id===editing),target=editing||newId();
+ if(editing&&!old){reset();return say("That item no longer exists.")}
+ if(old&&old.img)d.img=old.img;
+ busy=true;$("add").disabled=true;
+ try{
+  if(blob)d.img=blob;
+  if(!await save(target,d))return;
+  reset();say("");
+ }finally{busy=false;$("add").disabled=false}
+};
+$("exp").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(rows)],{type:"application/json"}));a.download="wardrobe-backup-"+new Date().toLocaleDateString("en-CA")+".json";a.click()};
+$("imp").onclick=()=>$("file").click();
+$("file").onchange=async()=>{const f=$("file").files[0];$("file").value="";if(!f||!db)return;say("");
+ let data;try{data=JSON.parse(await f.text())}catch(e){data=null}
+ const ok=r=>r&&typeof r.id==="string"&&typeof r.name==="string"&&typeof r.cat==="string"&&["own","shop"].includes(r.kind)&&r.qty>0&&(!r.img||String(r.img).startsWith("data:image/"));
+ if(!Array.isArray(data)||!data.every(ok))return say("That file isn't a wardrobe backup.");
+ if(await run(o=>{data.forEach(r=>o.put(r))}))say("Backup restored: "+data.length+" items.")};
+draw();
+const fail=()=>$("status").textContent="This browser can't save here. Open the app outside private mode.";
+try{
+ const q=indexedDB.open("wardrobe",1);
+ q.onupgradeneeded=()=>q.result.createObjectStore("items",{keyPath:"id"});
+ q.onerror=fail;
+ q.onsuccess=()=>{db=q.result;load().then(()=>{$("status").hidden=true;$("add").disabled=false},fail)};
+ navigator.storage?.persist?.();
+}catch(e){fail()}
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+})();
+</script>
+</body>
+</html>
